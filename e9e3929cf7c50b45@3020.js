@@ -14,44 +14,171 @@ d3.csvParse(await FileAttachment("category-brands.csv").text(), d3.autoType)
   main.variable(observer()).define(["md"], function(md){return(
 md`The data for the race is a CSV with columns *date* (in [YYYY-MM-DD format](https://www.ecma-international.org/ecma-262/9.0/index.html#sec-date-time-string-format)), *name*, *value* and optionally *category* (which if present determines color). To replace the data, click the file icon <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke-width="2"><path d="M12.1637 11.8446L12.7364 11.286L12.1637 11.8446ZM5.97903 6.6495L11.591 12.4032L12.7364 11.286L7.12442 5.53232L5.97903 6.6495ZM10.6159 13.3544L4.37343 6.95428L3.22804 8.07146L9.47048 14.4715L10.6159 13.3544ZM7.44625 4.02933L13.4139 10.4536L14.5861 9.36462L8.61851 2.94039L7.44625 4.02933ZM4.23394 4.1499C5.0428 3.13633 6.5637 3.07925 7.44625 4.02933L8.61851 2.94039C7.0703 1.27372 4.40228 1.37385 2.98335 3.15189L4.23394 4.1499ZM4.37343 6.95428C3.62641 6.1884 3.56661 4.98612 4.23394 4.1499L2.98335 3.15189C1.81269 4.61883 1.91759 6.72792 3.22804 8.07146L4.37343 6.95428ZM11.591 13.3544C11.3237 13.6284 10.8832 13.6284 10.6159 13.3544L9.47048 14.4715C10.3657 15.3893 11.8412 15.3893 12.7364 14.4715L11.591 13.3544ZM11.591 12.4032C11.8491 12.6678 11.8491 13.0898 11.591 13.3544L12.7364 14.4715C13.6006 13.5855 13.6006 12.172 12.7364 11.286L11.591 12.4032Z" fill="currentColor"></path></svg> in the cell above.`
 )});
-  main.variable(observer("viewof replay")).define("viewof replay", ["html"], function(html){return(
-html`<button>Replay`
+  main.variable(observer("viewof groupByRegion")).define("viewof groupByRegion", ["html"], function(html){return(
+html`<label style="display: inline-flex; align-items: center; gap: 0.5em;">
+  <input type="checkbox" style="margin: 0;">
+  <span>Group by Region</span>
+</label>`
 )});
-  main.variable(observer("replay")).define("replay", ["Generators", "viewof replay"], (G, _) => G.input(_));
+  main.variable(observer("groupByRegion")).define("groupByRegion", ["Generators", "viewof groupByRegion"], (G, _) => {
+    const checkbox = _.querySelector("input[type='checkbox']");
+    return G.input(checkbox);
+  });
+  main.variable(observer("pauseMutable")).define("pauseMutable", ["Mutable"], function(Mutable){return(
+new Mutable(false)
+)});
+  main.variable(observer("currentDateMutable")).define("currentDateMutable", ["Mutable"], function(Mutable){return(
+new Mutable(null)
+)});
+  main.variable(observer("viewof pause")).define("viewof pause", ["html","pauseMutable"], function(html,pauseMutable){
+    const button = html`<button data-pause-id="pause-button">⏸ Pause</button>`;
+    
+    // Use a global WeakMap to track handlers and prevent duplicates
+    if (!window._pauseHandlers) {
+      window._pauseHandlers = new WeakMap();
+    }
+    
+    // Set up click handler once per button element
+    if (!window._pauseHandlers.has(button)) {
+      const handler = () => {
+        pauseMutable.value = !pauseMutable.value;
+        // Update all pause buttons
+        document.querySelectorAll('[data-pause-id="pause-button"]').forEach(btn => {
+          btn.textContent = pauseMutable.value ? "▶ Play" : "⏸ Pause";
+        });
+      };
+      window._pauseHandlers.set(button, handler);
+      button.addEventListener("click", handler);
+    }
+    
+    // Update button text to reflect current state
+    button.textContent = pauseMutable.value ? "▶ Play" : "⏸ Pause";
+    
+    return button;
+  });
+  main.variable(observer("pause")).define("pause", ["pauseMutable"], function(pauseMutable){
+    return pauseMutable;
+  });
   main.variable(observer("title")).define("title", ["md"], function(md){return(
-md`## Best Global Brands
+md`## UAE Population by Nationality
 
-Value in $M; color indicates sector. Data: [Interbrand](https://www.interbrand.com/best-brands/)`
+Estimated population over time. Data: UAE Population Statistics`
 )});
-  main.variable(observer("chart")).define("chart", ["replay","d3","width","height","bars","axis","labels","ticker","keyframes","duration","x","invalidation"], async function*(replay,d3,width,height,bars,axis,labels,ticker,keyframes,duration,x,invalidation)
+  main.variable(observer("chart")).define("chart", ["pauseMutable","currentDateMutable","d3","width","height","bars","axis","labels","ticker","keyframes","duration","x","invalidation"], async function*(pauseMutable,currentDateMutable,d3,width,height,bars,axis,labels,ticker,keyframes,duration,x,invalidation)
 {
-  replay;
+
+  // Find starting keyframe index based on current date BEFORE creating chart components
+  let startIndex = 0;
+  if (currentDateMutable.value) {
+    const currentDate = +currentDateMutable.value; // Convert to timestamp for comparison
+    let closestIndex = 0;
+    let minDiff = Infinity;
+    
+    // Find the keyframe with the date closest to the current date
+    for (let i = 0; i < keyframes.length; i++) {
+      const keyframeDate = +keyframes[i][0];
+      const diff = Math.abs(keyframeDate - currentDate);
+      if (diff < minDiff) {
+        minDiff = diff;
+        closestIndex = i;
+      }
+      // If we find an exact or later match, use it
+      if (keyframeDate >= currentDate) {
+        startIndex = i;
+        break;
+      }
+    }
+    
+    // If no later match found, use the closest one
+    if (startIndex === 0 && closestIndex > 0) {
+      startIndex = closestIndex;
+    }
+  }
 
   const svg = d3.create("svg")
       .attr("viewBox", [0, 0, width, height]);
 
+  // Get the starting keyframe for initial render
+  const startKeyframe = keyframes[startIndex];
+  
   const updateBars = bars(svg);
   const updateAxis = axis(svg);
   const updateLabels = labels(svg);
   const updateTicker = ticker(svg);
 
+  // Initialize chart with the starting keyframe immediately (no transition)
+  x.domain([0, startKeyframe[1][0].value]);
+  updateAxis(startKeyframe, null);
+  updateBars(startKeyframe, null);
+  updateLabels(startKeyframe, null);
+  updateTicker(startKeyframe, null);
+
   yield svg.node();
 
-  for (const keyframe of keyframes) {
+  // Set up invalidation handler once, outside the loop
+  let invalidated = false;
+  const invalidationPromise = Promise.resolve(invalidation).then(() => {
+    invalidated = true;
+    svg.interrupt();
+  });
+
+  async function waitForResume() {
+    while (pauseMutable.value && !invalidated) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+
+  // Start from the calculated start index
+  // If we're resuming (startIndex > 0), skip the first iteration since we already rendered it
+  for (let i = startIndex + (startIndex > 0 ? 1 : 0); i < keyframes.length; i++) {
+    const keyframe = keyframes[i];
+    // Check if invalidated before each keyframe
+    if (invalidated) {
+      break;
+    }
+    
+    // Wait if paused before starting transition
+    await waitForResume();
+    
+    if (invalidated) break;
+    
     const transition = svg.transition()
         .duration(duration)
         .ease(d3.easeLinear);
 
-    // Extract the top bar’s value.
+    // Extract the top bar's value.
     x.domain([0, keyframe[1][0].value]);
 
     updateAxis(keyframe, transition);
     updateBars(keyframe, transition);
     updateLabels(keyframe, transition);
     updateTicker(keyframe, transition);
-
-    invalidation.then(() => svg.interrupt());
-    await transition.end();
+    
+    // Update current date
+    currentDateMutable.value = keyframe[0];
+    
+    // Wait for transition, but interrupt if paused or invalidated
+    const transitionEnd = transition.end();
+    const pauseCheck = setInterval(() => {
+      if (pauseMutable.value || invalidated) {
+        svg.interrupt();
+      }
+    }, 50);
+    
+    try {
+      if (transitionEnd && typeof transitionEnd.then === 'function') {
+        await transitionEnd;
+      }
+    } catch (err) {
+      // Transition was interrupted, continue to next keyframe
+    } finally {
+      clearInterval(pauseCheck);
+    }
+    
+    if (invalidated) break;
+    
+    // Wait if paused after transition
+    await waitForResume();
   }
 }
 );
@@ -64,8 +191,11 @@ md`The animation iterates over each of the keyframes, delegating updates to each
   main.variable(observer()).define(["md"], function(md){return(
 md`(Observable aside: notebooks [run in topological order](/@observablehq/how-observable-runs), hence the chart cell *above* can depend on cells defined *below*. We write notebooks in whatever order we like and let the computer figure out how to run them. Hooray, [literate programming](http://www.literateprogramming.com/)! You can edit this notebook and the chart will re-run automatically: on [invalidation](/@observablehq/invalidation), the animation is interrupted and a new one starts.)`
 )});
-  main.variable(observer("duration")).define("duration", function(){return(
-250
+  main.variable(observer("speed")).define("speed", function(){return(
+2.0
+)});
+  main.variable(observer("duration")).define("duration", ["speed"], function(speed){return(
+250 / speed
 )});
   main.variable(observer()).define(["md"], function(md){return(
 md`You can make the animation faster or slower by adjusting the duration between keyframes in milliseconds.`
@@ -102,14 +232,71 @@ md`Why do we care about the top 100 when the chart only shows the top ${n}? Havi
   main.variable(observer()).define(["md"], function(md){return(
 md`Here’s the full [set](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set) of brand names covering twenty years. It’s larger than yearly top 100 because there’s turnover. (Farewell, Motorola, *we hardly knew ye*.)`
 )});
-  main.variable(observer("names")).define("names", ["data"], function(data){return(
-new Set(data.map(d => d.name))
+  main.variable(observer("nationalityToRegion")).define("nationalityToRegion", function(){return(
+new Map([
+  // GCC & Middle East
+  ["Emirati", "GCC & Middle East"],
+  ["Saudi", "GCC & Middle East"],
+  ["Iranian", "GCC & Middle East"],
+  ["Iraqi", "GCC & Middle East"],
+  ["Jordanian", "GCC & Middle East"],
+  ["Lebanese", "GCC & Middle East"],
+  ["Palestinian", "GCC & Middle East"],
+  ["Syrian", "GCC & Middle East"],
+  ["Turkish", "GCC & Middle East"],
+  ["Yemeni", "GCC & Middle East"],
+  ["Egyptian", "GCC & Middle East"],
+  // South Asia
+  ["Afghan", "South Asia"],
+  ["Bangladeshi", "South Asia"],
+  ["Indian", "South Asia"],
+  ["Nepalese", "South Asia"],
+  ["Pakistani", "South Asia"],
+  ["Sri Lankan", "South Asia"],
+  // Western Countries
+  ["American", "Western Countries"],
+  ["British", "Western Countries"],
+  ["Canadian", "Western Countries"],
+  ["South African", "Western Countries"],
+  // East Asia & Pacific
+  ["Chinese", "East Asia & Pacific"],
+  ["Filipino", "East Asia & Pacific"],
+  ["Indonesian", "East Asia & Pacific"],
+  // Africa
+  ["Ethiopian", "Africa"],
+  ["Moroccan", "Africa"],
+  ["Nigerian", "Africa"],
+  ["Somali", "Africa"],
+  ["Sudanese", "Africa"],
+  ["Ugandan", "Africa"]
+])
+)});
+  main.variable(observer("groupedData")).define("groupedData", ["data","groupByRegion","nationalityToRegion","d3"], function(data,groupByRegion,nationalityToRegion,d3){return(
+groupByRegion ? 
+  Array.from(
+    d3.rollup(
+      data,
+      v => d3.sum(v, d => d.value),
+      d => +d.date,
+      d => nationalityToRegion.get(d.name) || "Other"
+    ),
+    ([date, regions]) => 
+      Array.from(regions, ([region, value]) => ({
+        date: new Date(date),
+        name: region,
+        value: value
+      }))
+  ).flat() :
+  data
+)});
+  main.variable(observer("names")).define("names", ["groupedData"], function(groupedData){return(
+new Set(groupedData.map(d => d.name))
 )});
   main.variable(observer()).define(["md"], function(md){return(
 md`Similarly, here’s the set of dates. But our approach here is different. We’ll construct a nested [map](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map) from date and name to value. Then we’ll convert this to an array to order the data chronologically.`
 )});
-  main.variable(observer("datevalues")).define("datevalues", ["d3","data"], function(d3,data){return(
-Array.from(d3.rollup(data, ([d]) => d.value, d => +d.date, d => d.name))
+  main.variable(observer("datevalues")).define("datevalues", ["d3","groupedData"], function(d3,groupedData){return(
+Array.from(d3.rollup(groupedData, ([d]) => d.value, d => +d.date, d => d.name))
   .map(([date, data]) => [new Date(date), data])
   .sort(([a], [b]) => d3.ascending(a, b))
 )});
@@ -227,12 +414,119 @@ md`## Labels
 
 As you might expect, the labels are implemented similarly to the bars.`
 )});
-  main.variable(observer("labels")).define("labels", ["n","x","prev","y","next","textTween"], function(n,x,prev,y,next,textTween){return(
+  main.variable(observer("labels")).define("labels", ["n","x","prev","y","next","textTween","formatNumber","d3"], function(n,x,prev,y,next,textTween,formatNumber,d3){return(
 function labels(svg) {
+  // Create temporary text elements for measuring text width
+  // Ensure they're properly styled to match actual labels exactly
+  // Note: We can't use display:none or visibility:hidden as it affects getBBox()
+  // Instead, we position them off-screen
+  const measureTextBold = svg.append("text")
+      .style("font", "bold 12px var(--sans-serif)")
+      .style("font-variant-numeric", "tabular-nums")
+      .style("font-weight", "bold")
+      .attr("text-anchor", "start")
+      .attr("x", -10000) // Position off-screen instead of hiding
+      .attr("y", -10000);
+  
+  const measureTextNormal = svg.append("text")
+      .style("font", "bold 12px var(--sans-serif)")
+      .style("font-variant-numeric", "tabular-nums")
+      .style("font-weight", "normal") // Value text uses normal weight
+      .attr("text-anchor", "start")
+      .attr("x", -10000)
+      .attr("y", -10000);
+
+  // Cache for text width measurements to avoid repeated DOM queries
+  const textWidthCache = new Map();
+
+  function getTextWidth(text, isBold = true) {
+    // Create cache key that includes font weight
+    const cacheKey = `${text}:${isBold ? 'bold' : 'normal'}`;
+    
+    // Use cache if available
+    if (textWidthCache.has(cacheKey)) {
+      return textWidthCache.get(cacheKey);
+    }
+    
+    // Use the appropriate measurement element
+    const measureText = isBold ? measureTextBold : measureTextNormal;
+    
+    // Set the text and ensure it's rendered
+    measureText.text(text);
+    
+    // Force a reflow to ensure the text is measured accurately
+    const node = measureText.node();
+    if (node) {
+      // Use getBBox for accurate measurement
+      // Force the browser to calculate layout
+      node.getBBox();
+      const bbox = node.getBBox();
+      const width = bbox.width || 0;
+      
+      // Add a safety margin to account for measurement inaccuracies
+      // and ensure we don't cut off text
+      const measuredWidth = width > 0 ? width : 0;
+      
+      // Cache the result
+      textWidthCache.set(cacheKey, measuredWidth);
+      return measuredWidth;
+    }
+    
+    // Fallback: estimate based on character count (more conservative)
+    return text.length * (isBold ? 8 : 7); // Bold is slightly wider
+  }
+
+  function positionLabel(d, value, rank) {
+    // Calculate bar width in pixels
+    const barStart = x(0);
+    const barEnd = x(value);
+    const barWidth = Math.abs(barEnd - barStart);
+    
+    // Ensure we have a valid bar width
+    if (barWidth <= 0 || !isFinite(barWidth)) {
+      // If bar is invalid, default to left side
+      return { anchor: "start", x: 6 };
+    }
+    
+    // Measure both the name and the formatted value
+    // Since they're stacked vertically, we need the width of the wider one
+    // Name uses bold font, value uses normal font
+    const nameWidth = getTextWidth(d.name, true); // bold
+    const formattedValue = formatNumber(value);
+    const valueWidth = getTextWidth(formattedValue, false); // normal
+    
+    // Use the maximum width (the wider of name or value)
+    const textWidth = Math.max(nameWidth, valueWidth);
+    
+    // Add padding (10% of text width, minimum 8px for small text)
+    // Increased minimum padding to be more conservative
+    const padding = Math.max(textWidth * 0.1, 8);
+    
+    // Minimum bar width threshold to avoid flickering on very small bars
+    // If bar is too small, always put label on the left
+    const minBarWidth = 40; // Increased threshold
+    if (barWidth < minBarWidth) {
+      return { anchor: "start", x: 6 };
+    }
+    
+    // Check if label fits inside the bar with padding
+    // We need: textWidth + padding < barWidth
+    // Add extra safety margin (20% more than needed) to account for measurement errors
+    const safetyMargin = 1.2; // 20% safety margin
+    const totalNeeded = (textWidth + padding) * safetyMargin;
+    
+    if (totalNeeded < barWidth) {
+      // Label fits inside - position on the right (inside the bar)
+      return { anchor: "end", x: -6 };
+    } else {
+      // Label doesn't fit - position on the left (outside the bar)
+      return { anchor: "start", x: 6 };
+    }
+  }
+
   let label = svg.append("g")
       .style("font", "bold 12px var(--sans-serif)")
       .style("font-variant-numeric", "tabular-nums")
-      .attr("text-anchor", "end")
     .selectAll("text");
 
   return ([date, data], transition) => label = label
@@ -241,22 +535,63 @@ function labels(svg) {
       enter => enter.append("text")
         .attr("transform", d => `translate(${x((prev.get(d) || d).value)},${y((prev.get(d) || d).rank)})`)
         .attr("y", y.bandwidth() / 2)
-        .attr("x", -6)
         .attr("dy", "-0.25em")
         .text(d => d.name)
+        .each(function(d) {
+          const pos = positionLabel(d, (prev.get(d) || d).value, (prev.get(d) || d).rank);
+          d3.select(this)
+            .attr("text-anchor", pos.anchor)
+            .attr("x", pos.x);
+        })
         .call(text => text.append("tspan")
           .attr("fill-opacity", 0.7)
           .attr("font-weight", "normal")
-          .attr("x", -6)
-          .attr("dy", "1.15em")),
+          .attr("dy", "1.15em")
+          .each(function(d) {
+            const pos = positionLabel(d, (prev.get(d) || d).value, (prev.get(d) || d).rank);
+            d3.select(this).attr("x", pos.x);
+          })),
       update => update,
       exit => exit.transition(transition).remove()
         .attr("transform", d => `translate(${x((next.get(d) || d).value)},${y((next.get(d) || d).rank)})`)
+        .each(function(d) {
+          const pos = positionLabel(d, (next.get(d) || d).value, (next.get(d) || d).rank);
+          d3.select(this)
+            .attr("text-anchor", pos.anchor)
+            .attr("x", pos.x);
+          d3.select(this).select("tspan")
+            .attr("x", pos.x);
+        })
         .call(g => g.select("tspan").tween("text", d => textTween(d.value, (next.get(d) || d).value)))
     )
-    .call(bar => bar.transition(transition)
-      .attr("transform", d => `translate(${x(d.value)},${y(d.rank)})`)
-      .call(g => g.select("tspan").tween("text", d => textTween((prev.get(d) || d).value, d.value))))
+    .call(bar => {
+      const t = bar.transition(transition)
+        .attr("transform", d => `translate(${x(d.value)},${y(d.rank)})`);
+      
+      t.each(function(d) {
+        const startPos = positionLabel(d, (prev.get(d) || d).value, (prev.get(d) || d).rank);
+        const endPos = positionLabel(d, d.value, d.rank);
+        
+        // If anchor changes, set it immediately (can't interpolate discrete values)
+        if (startPos.anchor !== endPos.anchor) {
+          d3.select(this).attr("text-anchor", endPos.anchor);
+        }
+      });
+      
+      t.attrTween("x", function(d) {
+        const startPos = positionLabel(d, (prev.get(d) || d).value, (prev.get(d) || d).rank);
+        const endPos = positionLabel(d, d.value, d.rank);
+        return d3.interpolateNumber(startPos.x, endPos.x);
+      });
+      
+      t.select("tspan")
+        .attrTween("x", function(d) {
+          const startPos = positionLabel(d, (prev.get(d) || d).value, (prev.get(d) || d).rank);
+          const endPos = positionLabel(d, d.value, d.rank);
+          return d3.interpolateNumber(startPos.x, endPos.x);
+        })
+        .tween("text", d => textTween((prev.get(d) || d).value, d.value));
+    })
 }
 )});
   main.variable(observer()).define(["md"], function(md){return(
@@ -325,7 +660,23 @@ function ticker(svg) {
       .text(formatDate(keyframes[0][0]));
 
   return ([date], transition) => {
-    transition.end().then(() => now.text(formatDate(date)));
+    if (transition && transition.end) {
+      const endPromise = transition.end();
+      if (endPromise && typeof endPromise.then === 'function') {
+        endPromise.then(() => {
+          now.text(formatDate(date));
+        }).catch((err) => {
+          // Transition was interrupted, update date immediately
+          now.text(formatDate(date));
+        });
+      } else {
+        // Fallback: update immediately
+        now.text(formatDate(date));
+      }
+    } else {
+      // No transition, update immediately
+      now.text(formatDate(date));
+    }
   };
 }
 )});
@@ -343,11 +694,11 @@ md`## Color
 
 That concludes our chart components! Only a few odds and ends left, such as this [ordinal scale](/@d3/d3-scaleordinal?collection=@d3/d3-scale) mapping from category name to color. I chose the Tableau10 [scheme](/@d3/color-schemes) because it is less saturated than Category10.`
 )});
-  main.variable(observer("color")).define("color", ["d3","data"], function(d3,data)
+  main.variable(observer("color")).define("color", ["d3","groupedData"], function(d3,groupedData)
 {
   const scale = d3.scaleOrdinal(d3.schemeTableau10);
-  if (data.some(d => d.category !== undefined)) {
-    const categoryByName = new Map(data.map(d => [d.name, d.category]))
+  if (groupedData.some(d => d.category !== undefined)) {
+    const categoryByName = new Map(groupedData.map(d => [d.name, d.category]))
     scale.domain(Array.from(categoryByName.values()));
     return d => scale(categoryByName.get(d.name));
   }

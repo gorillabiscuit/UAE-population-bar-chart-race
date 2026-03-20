@@ -18,9 +18,12 @@ a:link:not(:hover) {
 }
 
 </style>
-<h1>Title: Best Global Brands</h1>
-<h2>Caption: Value in $M; color indicates sector. Data: Interbrand</h2>
-<div name="viewof replay"></div>
+<h1>Title: UAE Population by Nationality</h1>
+<h2>Caption: Estimated population over time. Data: UAE Population Statistics</h2>
+<div style="display: flex; align-items: center; gap: 0.5em;">
+  <div name="viewof pause"></div>
+  <div name="viewof groupByRegion"></div>
+</div>
 <div name="chart"></div>
 <script src="https://d3js.org/d3.v6.min.js"></script>
 <script type="module">
@@ -31,16 +34,22 @@ import notebook from "./index.js";
 // Initialize the Observable Runtime
 const runtime = new Runtime();
 
-// Show the output of the “chart” and “viewof replay” cells in the DIV elements
+// Show the output of the "chart", "viewof groupByRegion", and "viewof pause" cells in the DIV elements
 // with the corresponding name.
 const main = runtime.module(notebook, name => {
-  if (["chart", "viewof replay"].includes(name)) {
+  if (["chart", "viewof groupByRegion", "viewof pause"].includes(name)) {
     return new Inspector(document.querySelector(`[name='${name}']`));
   }
 });
 
-// Redefine the “data” cell to use our CSV file (in the same format).
-main.redefine("data", d3.csv("./category-brands.csv", d3.autoType));
+// Redefine the "data" cell to use our CSV file and map columns to expected format.
+main.redefine("data", d3.csv("./population-UAE.csv", d3.autoType).then(data => {
+  return data.map(d => ({
+    date: new Date(d.year, 0, 1), // Convert year to date (January 1st of that year)
+    name: d.nationality,
+    value: d.estimated_population
+  }));
+}));
 
 // Redefine the “k” cell to disable tweening between keyframes. (This dataset is
 // already interpolated.)
